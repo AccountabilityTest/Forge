@@ -1,0 +1,122 @@
+export const FORGE_SCHEMA_VERSION = 1;
+
+export type Timeline = 'Once' | 'Daily' | 'Weekly' | 'Monthly' | 'Yearly';
+export type Status = 'Completed' | 'On Track' | 'Building' | 'Upcoming';
+export type ProgressMode = 'check' | 'quantity';
+export type TrackingMethod = 'Complete' | 'Quantity' | 'Time' | 'Nutrition';
+
+export type ForgeUser = {
+  id: string;
+  displayName?: string;
+  createdDate: string;
+  lastUpdatedDate: string;
+};
+
+export type ForgeCommitment = {
+  id: string;
+  name: string;
+  trackingMethod: TrackingMethod;
+  timeline: Timeline;
+  progressMode: ProgressMode;
+  current: number;
+  target: number;
+  unit: string;
+  progressLabel: string;
+  periodLabel: string;
+  remainingTime: string;
+  status: Status;
+  currentPeriodKey: string;
+  isCompleted: boolean;
+  completedAt?: string;
+  createdDate: string;
+  lastUpdatedDate: string;
+  supportProgressLabel?: string;
+  supportProgressCurrent?: number;
+  supportProgressTarget?: number;
+  supportProgressUnit?: string;
+};
+
+export type ForgeProgressHistoryRecord = {
+  id: string;
+  periodKey: string;
+  date: string;
+  commitmentId: string;
+  timeline: Timeline;
+  target: number;
+  amountCompleted: number;
+  completionPercentage: number;
+  fullyCompleted: boolean;
+  excludedByForgePause: boolean;
+  createdDate: string;
+};
+
+export type ForgeGoal = {
+  id: string;
+  title: string;
+  createdDate: string;
+  lastUpdatedDate: string;
+};
+
+export type ForgeScoreHistoryRecord = {
+  id: string;
+  date: string;
+  score: number;
+  createdDate: string;
+};
+
+export type ForgeStreakHistoryRecord = {
+  id: string;
+  date: string;
+  streakDays: number;
+  createdDate: string;
+};
+
+export type ForgeMilestone = {
+  id: string;
+  title: string;
+  achievedDate?: string;
+  createdDate: string;
+};
+
+export type ForgeAccountabilityPartner = {
+  id: string;
+  displayName: string;
+  createdDate: string;
+  lastUpdatedDate: string;
+};
+
+export type ForgePauseRecord = {
+  id: string;
+  startDate: string;
+  endDate?: string;
+  reason?: string;
+  createdDate: string;
+};
+
+export type ForgeSettings = {
+  lastOpenedDate: string;
+  lastWelcomeDate?: string;
+};
+
+export type ForgeLocalData = {
+  schemaVersion: number;
+  user?: ForgeUser;
+  commitments: ForgeCommitment[];
+  goals: ForgeGoal[];
+  progressHistory: ForgeProgressHistoryRecord[];
+  forgeScoreHistory: ForgeScoreHistoryRecord[];
+  streakHistory: ForgeStreakHistoryRecord[];
+  milestones: ForgeMilestone[];
+  accountabilityPartners: ForgeAccountabilityPartner[];
+  settings: ForgeSettings;
+  forgePauseRecords: ForgePauseRecord[];
+  manualPriorityOrder: string[];
+  lastSyncedAt?: string;
+};
+
+export type ForgeLocalDataSnapshot = {
+  commitments: ForgeCommitment[];
+  progressHistory: ForgeProgressHistoryRecord[];
+  manualPriorityOrder: string[];
+  settings: ForgeSettings;
+};

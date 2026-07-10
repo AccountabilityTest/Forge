@@ -24,10 +24,26 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="explore"
+        name="progress"
         options={{
-          title: 'Explore',
-          tabBarIcon: ({ color }) => <IconSymbol size={28} name="paperplane.fill" color={color} />,
+          title: 'Progress',
+          tabBarIcon: ({ color }) => <IconSymbol size={25} name="chart.bar.fill" color={color} />,
+        }}
+      />
+      <Tabs.Screen
+        name="coaching"
+        options={{
+          title: 'Coaching',
+          tabBarIcon: ({ color }) => (
+            <IconSymbol size={25} name="bubble.left.and.bubble.right.fill" color={color} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="profile"
+        options={{
+          title: 'Profile',
+          tabBarIcon: ({ color }) => <IconSymbol size={25} name="person.fill" color={color} />,
         }}
       />
     </Tabs>

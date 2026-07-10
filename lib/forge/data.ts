@@ -1,0 +1,199 @@
+import { getLocalDateKey, getPeriodKey, getPeriodLabel, getRemainingTime } from './calendar';
+import {
+  FORGE_SCHEMA_VERSION,
+  type ForgeCommitment,
+  type ForgeLocalData,
+  type ForgeProgressHistoryRecord,
+  type ProgressMode,
+  type Status,
+  type Timeline,
+  type TrackingMethod,
+} from './types';
+
+const timelines: Timeline[] = ['Once', 'Daily', 'Weekly', 'Monthly', 'Yearly'];
+const statuses: Status[] = ['Completed', 'On Track', 'Building', 'Upcoming'];
+const progressModes: ProgressMode[] = ['check', 'quantity'];
+const trackingMethods: TrackingMethod[] = ['Complete', 'Quantity', 'Time', 'Nutrition'];
+
+export function createEmptyForgeData(date = new Date()): ForgeLocalData {
+  const today = getLocalDateKey(date);
+
+  return {
+    schemaVersion: FORGE_SCHEMA_VERSION,
+    commitments: [],
+    goals: [],
+    progressHistory: [],
+    forgeScoreHistory: [],
+    streakHistory: [],
+    milestones: [],
+    accountabilityPartners: [],
+    settings: {
+      lastOpenedDate: today,
+    },
+    forgePauseRecords: [],
+    manualPriorityOrder: [],
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object';
+}
+
+function getString(value: unknown, fallback: string) {
+  return typeof value === 'string' ? value : fallback;
+}
+
+function getOptionalString(value: unknown) {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function getNumber(value: unknown, fallback: number) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function getBoolean(value: unknown, fallback: boolean) {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function getEnumValue<T extends string>(value: unknown, allowedValues: T[], fallback: T) {
+  return typeof value === 'string' && allowedValues.includes(value as T) ? (value as T) : fallback;
+}
+
+function normalizeCommitment(value: unknown, date: Date): ForgeCommitment | undefined {
+  if (!isRecord(value) || typeof value.id !== 'string') {
+    return undefined;
+  }
+
+  const timeline = getEnumValue(value.timeline, timelines, 'Daily');
+  const trackingMethod = getEnumValue(value.trackingMethod, trackingMethods, 'Complete');
+  const progressMode = getEnumValue(
+    value.progressMode,
+    progressModes,
+    trackingMethod === 'Complete' ? 'check' : 'quantity'
+  );
+  const target = Math.max(getNumber(value.target, progressMode === 'check' ? 1 : 0), 1);
+  const current = Math.min(Math.max(getNumber(value.current, 0), 0), target);
+  const isCompleted = getBoolean(value.isCompleted, current >= target);
+
+  return {
+    id: value.id,
+    name: getString(value.name, 'Untitled commitment'),
+    trackingMethod,
+    timeline,
+    progressMode,
+    current: progressMode === 'check' && isCompleted ? target : current,
+    target,
+    unit: getString(value.unit, progressMode === 'check' ? 'time' : ''),
+    progressLabel: getString(
+      value.progressLabel,
+      progressMode === 'check' ? 'Today' : 'Current progress'
+    ),
+    periodLabel: getString(value.periodLabel, getPeriodLabel(timeline)),
+    remainingTime: getString(value.remainingTime, getRemainingTime(timeline)),
+    status: getEnumValue(value.status, statuses, 'Upcoming'),
+    currentPeriodKey: getString(value.currentPeriodKey, getPeriodKey(timeline, date)),
+    isCompleted,
+    completedAt: getOptionalString(value.completedAt),
+    createdDate: getString(value.createdDate, new Date().toISOString()),
+    lastUpdatedDate: getString(value.lastUpdatedDate, new Date().toISOString()),
+    supportProgressLabel: getOptionalString(value.supportProgressLabel),
+    supportProgressCurrent:
+      value.supportProgressCurrent === undefined
+        ? undefined
+        : Math.max(getNumber(value.supportProgressCurrent, 0), 0),
+    supportProgressTarget:
+      value.supportProgressTarget === undefined
+        ? undefined
+        : Math.max(getNumber(value.supportProgressTarget, 0), 0),
+    supportProgressUnit: getOptionalString(value.supportProgressUnit),
+  };
+}
+
+function normalizeHistoryRecord(value: unknown): ForgeProgressHistoryRecord | undefined {
+  if (!isRecord(value) || typeof value.id !== 'string' || typeof value.commitmentId !== 'string') {
+    return undefined;
+  }
+
+  return {
+    id: value.id,
+    periodKey: getString(value.periodKey, 'unknown'),
+    date: getString(value.date, getLocalDateKey()),
+    commitmentId: value.commitmentId,
+    timeline: getEnumValue(value.timeline, timelines, 'Daily'),
+    target: Math.max(getNumber(value.target, 1), 1),
+    amountCompleted: Math.max(getNumber(value.amountCompleted, 0), 0),
+    completionPercentage: Math.min(Math.max(getNumber(value.completionPercentage, 0), 0), 100),
+    fullyCompleted: getBoolean(value.fullyCompleted, false),
+    excludedByForgePause: getBoolean(value.excludedByForgePause, false),
+    createdDate: getString(value.createdDate, new Date().toISOString()),
+  };
+}
+
+export function normalizeForgeData(value: unknown, date = new Date()): ForgeLocalData {
+  const fallback = createEmptyForgeData(date);
+
+  if (!isRecord(value)) {
+    return fallback;
+  }
+
+  const saved = value as Partial<ForgeLocalData>;
+  const seenCommitmentIds = new Set<string>();
+  const uniqueCommitments = (Array.isArray(saved.commitments) ? saved.commitments : []).flatMap(
+    (commitment) => {
+      const normalizedCommitment = normalizeCommitment(commitment, date);
+
+      if (!normalizedCommitment || seenCommitmentIds.has(normalizedCommitment.id)) {
+        return [];
+      }
+
+      seenCommitmentIds.add(normalizedCommitment.id);
+
+      return [normalizedCommitment];
+    }
+  );
+  const seenHistoryIds = new Set<string>();
+  const progressHistory = (
+    Array.isArray(saved.progressHistory) ? saved.progressHistory : []
+  ).flatMap((record) => {
+    const normalizedRecord = normalizeHistoryRecord(record);
+
+    if (!normalizedRecord || seenHistoryIds.has(normalizedRecord.id)) {
+      return [];
+    }
+
+    seenHistoryIds.add(normalizedRecord.id);
+
+    return [normalizedRecord];
+  });
+  const manualPriorityOrder = Array.isArray(saved.manualPriorityOrder)
+    ? saved.manualPriorityOrder.filter(
+        (id): id is string =>
+          typeof id === 'string' && uniqueCommitments.some((commitment) => commitment.id === id)
+      )
+    : [];
+
+  return {
+    ...fallback,
+    ...saved,
+    schemaVersion: FORGE_SCHEMA_VERSION,
+    commitments: uniqueCommitments,
+    goals: Array.isArray(saved.goals) ? saved.goals : fallback.goals,
+    progressHistory,
+    forgeScoreHistory: Array.isArray(saved.forgeScoreHistory)
+      ? saved.forgeScoreHistory
+      : fallback.forgeScoreHistory,
+    streakHistory: Array.isArray(saved.streakHistory) ? saved.streakHistory : fallback.streakHistory,
+    milestones: Array.isArray(saved.milestones) ? saved.milestones : fallback.milestones,
+    accountabilityPartners: Array.isArray(saved.accountabilityPartners)
+      ? saved.accountabilityPartners
+      : fallback.accountabilityPartners,
+    settings: {
+      ...fallback.settings,
+      ...(saved.settings ?? {}),
+    },
+    forgePauseRecords: Array.isArray(saved.forgePauseRecords)
+      ? saved.forgePauseRecords
+      : fallback.forgePauseRecords,
+    manualPriorityOrder,
+  };
+}
