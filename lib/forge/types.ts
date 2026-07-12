@@ -4,6 +4,8 @@ export type Timeline = 'Once' | 'Daily' | 'Weekly' | 'Monthly' | 'Yearly';
 export type Status = 'Completed' | 'On Track' | 'Building' | 'Upcoming';
 export type ProgressMode = 'check' | 'quantity';
 export type TrackingMethod = 'Complete' | 'Quantity' | 'Time' | 'Nutrition';
+export type ForgeJourneyStatus = 'Active' | 'Paused' | 'Inactive';
+export type ForgeScoreHistoryKind = 'daily' | 'inactivity-decay';
 
 export type ForgeUser = {
   id: string;
@@ -61,6 +63,7 @@ export type ForgeScoreHistoryRecord = {
   id: string;
   date: string;
   score: number;
+  kind?: ForgeScoreHistoryKind;
   createdDate: string;
 };
 
@@ -68,6 +71,7 @@ export type ForgeStreakHistoryRecord = {
   id: string;
   date: string;
   streakDays: number;
+  longestStreakDays?: number;
   createdDate: string;
 };
 
@@ -93,9 +97,31 @@ export type ForgePauseRecord = {
   createdDate: string;
 };
 
+export type ForgePauseAllowance = {
+  year: number;
+  totalUsedDays: number;
+  remainingDays: number;
+  activePauseRemainingDays: number;
+  maximumConsecutiveDays: number;
+  maximumTotalDaysPerYear: number;
+};
+
+export type ForgeScoreIncreaseSignal = {
+  date: string;
+  previousProjectedScore: number;
+  nextProjectedScore: number;
+  message: string;
+  createdDate: string;
+};
+
 export type ForgeSettings = {
   lastOpenedDate: string;
   lastWelcomeDate?: string;
+  noCommitmentSinceDate?: string;
+  preparedInAppReminderDate?: string;
+  preparedPushOfferDate?: string;
+  pauseAllowance?: ForgePauseAllowance;
+  latestScoreIncrease?: ForgeScoreIncreaseSignal;
 };
 
 export type ForgeLocalData = {

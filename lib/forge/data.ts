@@ -3,7 +3,11 @@ import {
   FORGE_SCHEMA_VERSION,
   type ForgeCommitment,
   type ForgeLocalData,
+  type ForgePauseAllowance,
   type ForgeProgressHistoryRecord,
+  type ForgeScoreHistoryRecord,
+  type ForgeScoreIncreaseSignal,
+  type ForgeStreakHistoryRecord,
   type ProgressMode,
   type Status,
   type Timeline,
@@ -129,6 +133,71 @@ function normalizeHistoryRecord(value: unknown): ForgeProgressHistoryRecord | un
   };
 }
 
+function normalizeScoreHistoryRecord(value: unknown): ForgeScoreHistoryRecord | undefined {
+  if (!isRecord(value) || typeof value.id !== 'string') {
+    return undefined;
+  }
+
+  return {
+    id: value.id,
+    date: getString(value.date, getLocalDateKey()),
+    score: Math.min(Math.max(getNumber(value.score, 0), 0), 100),
+    kind: value.kind === 'daily' || value.kind === 'inactivity-decay' ? value.kind : 'daily',
+    createdDate: getString(value.createdDate, new Date().toISOString()),
+  };
+}
+
+function normalizeStreakHistoryRecord(value: unknown): ForgeStreakHistoryRecord | undefined {
+  if (!isRecord(value) || typeof value.id !== 'string') {
+    return undefined;
+  }
+
+  const streakDays = Math.max(getNumber(value.streakDays, 0), 0);
+
+  return {
+    id: value.id,
+    date: getString(value.date, getLocalDateKey()),
+    streakDays,
+    longestStreakDays:
+      value.longestStreakDays === undefined
+        ? streakDays
+        : Math.max(getNumber(value.longestStreakDays, streakDays), streakDays),
+    createdDate: getString(value.createdDate, new Date().toISOString()),
+  };
+}
+
+function normalizePauseAllowance(value: unknown): ForgePauseAllowance | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+
+  return {
+    year: Math.max(getNumber(value.year, new Date().getFullYear()), 0),
+    totalUsedDays: Math.max(getNumber(value.totalUsedDays, 0), 0),
+    remainingDays: Math.max(getNumber(value.remainingDays, 0), 0),
+    activePauseRemainingDays: Math.max(getNumber(value.activePauseRemainingDays, 0), 0),
+    maximumConsecutiveDays: Math.max(getNumber(value.maximumConsecutiveDays, 14), 0),
+    maximumTotalDaysPerYear: Math.max(getNumber(value.maximumTotalDaysPerYear, 30), 0),
+  };
+}
+
+function normalizeScoreIncreaseSignal(value: unknown): ForgeScoreIncreaseSignal | undefined {
+  if (!isRecord(value) || typeof value.date !== 'string') {
+    return undefined;
+  }
+
+  return {
+    date: value.date,
+    previousProjectedScore: Math.min(
+      Math.max(getNumber(value.previousProjectedScore, 0), 0),
+      100
+    ),
+    nextProjectedScore: Math.min(Math.max(getNumber(value.nextProjectedScore, 0), 0), 100),
+    message: getString(value.message, 'Another promise kept.'),
+    createdDate: getString(value.createdDate, new Date().toISOString()),
+  };
+}
+
 export function normalizeForgeData(value: unknown, date = new Date()): ForgeLocalData {
   const fallback = createEmptyForgeData(date);
 
@@ -165,6 +234,34 @@ export function normalizeForgeData(value: unknown, date = new Date()): ForgeLoca
 
     return [normalizedRecord];
   });
+  const seenScoreIds = new Set<string>();
+  const forgeScoreHistory = (
+    Array.isArray(saved.forgeScoreHistory) ? saved.forgeScoreHistory : []
+  ).flatMap((record) => {
+    const normalizedRecord = normalizeScoreHistoryRecord(record);
+
+    if (!normalizedRecord || seenScoreIds.has(normalizedRecord.id)) {
+      return [];
+    }
+
+    seenScoreIds.add(normalizedRecord.id);
+
+    return [normalizedRecord];
+  });
+  const seenStreakIds = new Set<string>();
+  const streakHistory = (
+    Array.isArray(saved.streakHistory) ? saved.streakHistory : []
+  ).flatMap((record) => {
+    const normalizedRecord = normalizeStreakHistoryRecord(record);
+
+    if (!normalizedRecord || seenStreakIds.has(normalizedRecord.id)) {
+      return [];
+    }
+
+    seenStreakIds.add(normalizedRecord.id);
+
+    return [normalizedRecord];
+  });
   const manualPriorityOrder = Array.isArray(saved.manualPriorityOrder)
     ? saved.manualPriorityOrder.filter(
         (id): id is string =>
@@ -179,10 +276,8 @@ export function normalizeForgeData(value: unknown, date = new Date()): ForgeLoca
     commitments: uniqueCommitments,
     goals: Array.isArray(saved.goals) ? saved.goals : fallback.goals,
     progressHistory,
-    forgeScoreHistory: Array.isArray(saved.forgeScoreHistory)
-      ? saved.forgeScoreHistory
-      : fallback.forgeScoreHistory,
-    streakHistory: Array.isArray(saved.streakHistory) ? saved.streakHistory : fallback.streakHistory,
+    forgeScoreHistory,
+    streakHistory,
     milestones: Array.isArray(saved.milestones) ? saved.milestones : fallback.milestones,
     accountabilityPartners: Array.isArray(saved.accountabilityPartners)
       ? saved.accountabilityPartners
@@ -190,6 +285,8 @@ export function normalizeForgeData(value: unknown, date = new Date()): ForgeLoca
     settings: {
       ...fallback.settings,
       ...(saved.settings ?? {}),
+      pauseAllowance: normalizePauseAllowance(saved.settings?.pauseAllowance),
+      latestScoreIncrease: normalizeScoreIncreaseSignal(saved.settings?.latestScoreIncrease),
     },
     forgePauseRecords: Array.isArray(saved.forgePauseRecords)
       ? saved.forgePauseRecords

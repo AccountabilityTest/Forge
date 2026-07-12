@@ -6,6 +6,7 @@ import { ThemedView } from '@/components/themed-view';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { getLocalDateKey, getPeriodKey, getPeriodLabel, getRemainingTime } from '@/lib/forge/calendar';
 import { createEmptyForgeData } from '@/lib/forge/data';
+import { applyScoreIncreaseSignal, buildForgeEngineSummary } from '@/lib/forge/engine';
 import { loadForgeData, saveForgeData } from '@/lib/forge/storage';
 import type {
   ForgeCommitment as Commitment,
@@ -80,6 +81,7 @@ export default function HomeScreen() {
   const quietTrackColor = isDark ? '#403A36' : '#F1EAE5';
   const commitments = forgeData.commitments;
   const focusOrder = forgeData.manualPriorityOrder;
+  const engineSummary = buildForgeEngineSummary(forgeData);
 
   function getCommitmentProgress(commitment: Commitment) {
     if (commitment.progressMode === 'check') {
@@ -186,15 +188,7 @@ export default function HomeScreen() {
   const completedTodayCommitments = commitments.filter(
     (commitment) => getCommitmentSection(commitment) === 'completedToday'
   );
-  const todayProgress =
-    todayTrackedCommitments.length > 0
-      ? Math.round(
-          todayTrackedCommitments.reduce(
-            (total, commitment) => total + getCommitmentPercent(commitment),
-            0
-          ) / todayTrackedCommitments.length
-        )
-      : 0;
+  const todayProgress = engineSummary.todayCompletion ?? 0;
   const isDayComplete =
     todayTrackedCommitments.length > 0 &&
     completedTodayCommitments.length === todayTrackedCommitments.length;
@@ -258,6 +252,10 @@ export default function HomeScreen() {
     return 'Good evening.';
   }
 
+  function formatDays(value: number) {
+    return `${value} ${value === 1 ? 'day' : 'days'}`;
+  }
+
   function closeWelcome() {
     setForgeData((currentData) => ({
       ...currentData,
@@ -270,12 +268,16 @@ export default function HomeScreen() {
   }
 
   function updateCommitment(commitmentId: string, updater: (commitment: Commitment) => Commitment) {
-    setForgeData((currentData) => ({
-      ...currentData,
-      commitments: currentData.commitments.map((commitment) =>
-        commitment.id === commitmentId ? updater(commitment) : commitment
-      ),
-    }));
+    setForgeData((currentData) => {
+      const nextData = {
+        ...currentData,
+        commitments: currentData.commitments.map((commitment) =>
+          commitment.id === commitmentId ? updater(commitment) : commitment
+        ),
+      };
+
+      return applyScoreIncreaseSignal(currentData, nextData);
+    });
   }
 
   function toggleDailyCommitment(commitmentId: string) {
@@ -783,8 +785,11 @@ export default function HomeScreen() {
           <ProgressBar progress={todayProgress} trackColor={quietTrackColor} />
           <View style={styles.statsRow}>
             <ProgressStat label="Today’s Progress" value={`${todayProgress}%`} />
-            <ProgressStat label="Forge Score placeholder" value="0" />
-            <ProgressStat label="Streak placeholder" value="0 days" />
+            <ProgressStat
+              label="Official Forge Score"
+              value={String(engineSummary.officialForgeScore)}
+            />
+            <ProgressStat label="Current Streak" value={formatDays(engineSummary.currentStreak)} />
           </View>
         </View>
 

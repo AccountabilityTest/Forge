@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { createEmptyForgeData, normalizeForgeData } from './data';
+import { processForgeEngine } from './engine';
 import { applyRollover } from './rollover';
 import type { ForgeLocalData } from './types';
 
@@ -22,7 +23,8 @@ export async function loadForgeData(date = new Date()): Promise<ForgeLocalData> 
   const savedValue = await AsyncStorage.getItem(forgeStorageKey);
   const parsedValue = parseSavedForgeData(savedValue);
   const normalizedData = normalizeForgeData(parsedValue, date);
-  const rolledData = applyRollover(normalizedData, date);
+  const engineData = processForgeEngine(normalizedData, date);
+  const rolledData = applyRollover(engineData, date);
 
   if (rolledData !== normalizedData || savedValue === null || parsedValue === undefined) {
     await saveForgeData(rolledData);

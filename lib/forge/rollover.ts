@@ -68,10 +68,19 @@ export function applyRollover(data: ForgeLocalData, date = new Date()): ForgeLoc
 
   data.commitments.forEach((commitment) => {
     if (commitment.timeline === 'Once' && commitment.isCompleted) {
+      const completedDate = commitment.completedAt
+        ? getLocalDateKey(new Date(commitment.completedAt))
+        : today;
+
+      if (completedDate >= today) {
+        nextCommitments.push(commitment);
+        return;
+      }
+
       const record = buildHistoryRecord(
         commitment,
         commitment.currentPeriodKey || getPeriodKey(commitment.timeline, date),
-        today,
+        completedDate,
         now
       );
 
