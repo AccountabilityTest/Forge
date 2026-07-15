@@ -7,10 +7,17 @@ import { useColorScheme } from '@/hooks/use-color-scheme';
 import { getLocalDateKey, getPeriodKey, getPeriodLabel, getRemainingTime } from '@/lib/forge/calendar';
 import { createEmptyForgeData } from '@/lib/forge/data';
 import { applyScoreIncreaseSignal, buildForgeEngineSummary } from '@/lib/forge/engine';
+import {
+  buildSmartHomeSummaryFromForgeData,
+  type SmartHomeSection,
+  type SmartHomeSectionId,
+} from '@/lib/forge/smart-home';
 import { loadForgeData, saveForgeData } from '@/lib/forge/storage';
 import type {
+  CommitmentPreferredTime,
   ForgeCommitment as Commitment,
   ForgeLocalData,
+  ForgeProgressHistoryRecord,
   Timeline,
   TrackingMethod,
 } from '@/lib/forge/types';
@@ -18,8 +25,6 @@ import type {
 const PRIMARY_ORANGE = '#E85D04';
 const HIGHLIGHT_ORANGE = '#FF7A1A';
 const hasPartner = false;
-
-type HomeSection = 'focus' | 'needsAttention' | 'onTrack' | 'completedToday';
 
 type Shortcut = {
   name: string;
@@ -43,6 +48,7 @@ const commitmentShortcuts: Shortcut[] = [
 
 const trackingMethods: TrackingMethod[] = ['Complete', 'Quantity', 'Time', 'Nutrition'];
 const timelines: Timeline[] = ['Once', 'Daily', 'Weekly', 'Monthly', 'Yearly'];
+const preferredTimes: CommitmentPreferredTime[] = ['anytime', 'morning', 'afternoon', 'evening'];
 const commonUnits = [
   'pages',
   'books',
@@ -57,13 +63,27 @@ const commonUnits = [
   'grams',
 ];
 
+function formatPreferredTime(value: CommitmentPreferredTime) {
+  switch (value) {
+    case 'morning':
+      return 'Morning';
+    case 'afternoon':
+      return 'Afternoon';
+    case 'evening':
+      return 'Evening';
+    case 'anytime':
+      return 'Anytime';
+  }
+}
+
 export default function HomeScreen() {
   const colorScheme = useColorScheme() ?? 'light';
   const isDark = colorScheme === 'dark';
   const [forgeData, setForgeData] = useState<ForgeLocalData>(() => createEmptyForgeData());
   const [isDataLoaded, setIsDataLoaded] = useState(false);
-  const [isOnTrackOpen, setIsOnTrackOpen] = useState(false);
-  const [isCompletedOpen, setIsCompletedOpen] = useState(false);
+  const [sectionExpansionOverrides, setSectionExpansionOverrides] = useState<
+    Partial<Record<SmartHomeSectionId, boolean>>
+  >({});
   const [progressModalCommitmentId, setProgressModalCommitmentId] = useState<string | null>(null);
   const [progressInput, setProgressInput] = useState('');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -73,15 +93,21 @@ export default function HomeScreen() {
   const [draftName, setDraftName] = useState('');
   const [draftTrackingMethod, setDraftTrackingMethod] = useState<TrackingMethod>('Complete');
   const [draftTimeline, setDraftTimeline] = useState<Timeline>('Daily');
+  const [draftPreferredTime, setDraftPreferredTime] =
+    useState<CommitmentPreferredTime>('anytime');
   const [draftTarget, setDraftTarget] = useState('');
   const [draftUnit, setDraftUnit] = useState('');
 
   const cardColor = isDark ? '#211F1D' : '#FFFFFF';
   const borderColor = isDark ? '#393532' : '#EEE8E3';
   const quietTrackColor = isDark ? '#403A36' : '#F1EAE5';
+  const destructiveColor = isDark ? '#FFB4AB' : '#B3261E';
+  const destructiveSurface = isDark ? '#3A201D' : '#FFF1F0';
+  const destructiveBorderColor = isDark ? '#7D2E28' : '#B3261E';
   const commitments = forgeData.commitments;
-  const focusOrder = forgeData.manualPriorityOrder;
   const engineSummary = buildForgeEngineSummary(forgeData);
+  const smartHomeSummary = buildSmartHomeSummaryFromForgeData(forgeData, engineSummary);
+  const smartHomeSections = smartHomeSummary.sections;
 
   function getCommitmentProgress(commitment: Commitment) {
     if (commitment.progressMode === 'check') {
@@ -95,6 +121,14 @@ export default function HomeScreen() {
     return Math.min(getCommitmentProgress(commitment) / commitment.target, 1) * 100;
   }
 
+  function getCommitmentCompletionPercentage(commitment: Commitment) {
+    if (commitment.target <= 0) {
+      return 0;
+    }
+
+    return Math.round(Math.min(getCommitmentProgress(commitment) / commitment.target, 1) * 100);
+  }
+
   function isCommitmentComplete(commitment: Commitment) {
     if (commitment.progressMode === 'check') {
       return commitment.isCompleted;
@@ -103,92 +137,13 @@ export default function HomeScreen() {
     return commitment.isCompleted || getCommitmentProgress(commitment) >= commitment.target;
   }
 
-  function isExpectedToday(commitment: Commitment) {
-    return commitment.timeline === 'Daily' || commitment.timeline === 'Once';
-  }
-
-  function getDaysRemainingInWeek() {
-    const day = new Date().getDay();
-
-    return Math.max(7 - day, 1);
-  }
-
-  function isBehindExpectedPace(commitment: Commitment) {
-    if (isCommitmentComplete(commitment)) {
-      return false;
-    }
-
-    const progress = getCommitmentProgress(commitment);
-
-    if (commitment.timeline === 'Weekly') {
-      return commitment.target - progress > getDaysRemainingInWeek();
-    }
-
-    if (commitment.timeline === 'Monthly') {
-      const today = new Date();
-      const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
-      const expectedProgress = commitment.target * (today.getDate() / daysInMonth);
-
-      return expectedProgress - progress > commitment.target * 0.15;
-    }
-
-    if (commitment.timeline === 'Yearly') {
-      const today = new Date();
-      const startOfYear = new Date(today.getFullYear(), 0, 1);
-      const endOfYear = new Date(today.getFullYear() + 1, 0, 1);
-      const elapsed = today.getTime() - startOfYear.getTime();
-      const duration = endOfYear.getTime() - startOfYear.getTime();
-      const expectedProgress = commitment.target * (elapsed / duration);
-
-      return expectedProgress - progress > commitment.target * 0.12;
-    }
-
-    return false;
-  }
-
-  function getCommitmentSection(commitment: Commitment): HomeSection {
-    if (isExpectedToday(commitment) && isCommitmentComplete(commitment)) {
-      return 'completedToday';
-    }
-
-    if (isExpectedToday(commitment) || focusOrder.includes(commitment.id)) {
-      return 'focus';
-    }
-
-    if (isBehindExpectedPace(commitment)) {
-      return 'needsAttention';
-    }
-
-    return 'onTrack';
-  }
-
-  function sortByFocusOrder(sectionCommitments: Commitment[]) {
-    return [...sectionCommitments].sort((a, b) => {
-      const aIndex = focusOrder.indexOf(a.id);
-      const bIndex = focusOrder.indexOf(b.id);
-      const safeAIndex = aIndex === -1 ? Number.MAX_SAFE_INTEGER : aIndex;
-      const safeBIndex = bIndex === -1 ? Number.MAX_SAFE_INTEGER : bIndex;
-
-      return safeAIndex - safeBIndex;
-    });
-  }
-
   const todayTrackedCommitments = commitments.filter(({ timeline }) =>
     timeline === 'Daily' || timeline === 'Once'
   );
-  const focusCommitments = sortByFocusOrder(
-    commitments.filter((commitment) => getCommitmentSection(commitment) === 'focus')
-  );
-  const needsAttentionCommitments = commitments.filter(
-    (commitment) => getCommitmentSection(commitment) === 'needsAttention'
-  );
-  const onTrackCommitments = commitments.filter(
-    (commitment) => getCommitmentSection(commitment) === 'onTrack'
-  );
-  const completedTodayCommitments = commitments.filter(
-    (commitment) => getCommitmentSection(commitment) === 'completedToday'
-  );
+  const completedTodaySection = smartHomeSections.find(({ id }) => id === 'completedToday');
   const todayProgress = engineSummary.todayCompletion ?? 0;
+  const completedTodayCommitments =
+    completedTodaySection?.commitments.map(({ commitment }) => commitment) ?? [];
   const isDayComplete =
     todayTrackedCommitments.length > 0 &&
     completedTodayCommitments.length === todayTrackedCommitments.length;
@@ -197,8 +152,13 @@ export default function HomeScreen() {
     : undefined;
   const isEditingCommitment = editingCommitmentId !== null;
   const welcomeCommitments = [
-    ...needsAttentionCommitments,
-    ...focusCommitments.filter((commitment) => !isCommitmentComplete(commitment)),
+    ...smartHomeSections.flatMap((section) =>
+      section.id === 'completedToday'
+        ? []
+        : section.commitments.map(({ commitment }) => commitment).filter(
+            (commitment) => !isCommitmentComplete(commitment)
+          )
+    ),
   ].slice(0, 3);
 
   useEffect(() => {
@@ -307,10 +267,31 @@ export default function HomeScreen() {
     );
   }
 
-  function moveFocusCommitment(commitmentId: string, direction: 'up' | 'down') {
+  function isSectionExpanded(section: SmartHomeSection) {
+    return sectionExpansionOverrides[section.id] ?? !section.collapsedByDefault;
+  }
+
+  function toggleSection(sectionId: SmartHomeSectionId) {
+    const section = smartHomeSections.find(({ id }) => id === sectionId);
+
+    if (!section) {
+      return;
+    }
+
+    setSectionExpansionOverrides((currentOverrides) => ({
+      ...currentOverrides,
+      [sectionId]: !isSectionExpanded(section),
+    }));
+  }
+
+  function moveSectionCommitment(
+    sectionCommitments: Commitment[],
+    commitmentId: string,
+    direction: 'up' | 'down'
+  ) {
     setForgeData((currentData) => {
       const currentOrder = currentData.manualPriorityOrder;
-      const orderedIds = focusCommitments.map(({ id }) => id);
+      const orderedIds = sectionCommitments.map(({ id }) => id);
       const currentIndex = orderedIds.indexOf(commitmentId);
 
       if (currentIndex === -1) {
@@ -334,6 +315,17 @@ export default function HomeScreen() {
         manualPriorityOrder: [...nextOrderedIds, ...nonFocusIds],
       };
     });
+  }
+
+  function moveCommitmentToPreferredTime(
+    commitmentId: string,
+    preferredTime: CommitmentPreferredTime
+  ) {
+    updateCommitment(commitmentId, (commitment) => ({
+      ...commitment,
+      preferredTime,
+      lastUpdatedDate: new Date().toISOString(),
+    }));
   }
 
   function closeProgressModal() {
@@ -424,6 +416,7 @@ export default function HomeScreen() {
     setDraftName('');
     setDraftTrackingMethod('Complete');
     setDraftTimeline('Daily');
+    setDraftPreferredTime('anytime');
     setDraftTarget('');
     setDraftUnit('');
   }
@@ -465,6 +458,7 @@ export default function HomeScreen() {
     setDraftName(commitment.name);
     setDraftTrackingMethod(getTrackingMethod(commitment));
     setDraftTimeline(commitment.timeline);
+    setDraftPreferredTime(commitment.preferredTime ?? 'anytime');
     setDraftTarget(commitment.progressMode === 'quantity' ? String(commitment.target) : '');
     setDraftUnit(commitment.progressMode === 'quantity' ? commitment.unit : '');
     setIsCreateOpen(true);
@@ -535,6 +529,7 @@ export default function HomeScreen() {
         periodLabel: getPeriodLabel(draftTimeline),
         remainingTime: getRemainingTime(draftTimeline),
         currentPeriodKey: getPeriodKey(draftTimeline),
+        preferredTime: draftPreferredTime,
         lastUpdatedDate: new Date().toISOString(),
       };
       const progressIsCompatible =
@@ -586,6 +581,7 @@ export default function HomeScreen() {
       status: 'Upcoming',
       currentPeriodKey: getPeriodKey(draftTimeline),
       isCompleted: false,
+      preferredTime: draftPreferredTime,
       createdDate: new Date().toISOString(),
       lastUpdatedDate: new Date().toISOString(),
     };
@@ -646,6 +642,97 @@ export default function HomeScreen() {
       };
     });
     closeCreateModal();
+  }
+
+  function buildDeletedCommitmentHistoryRecord(
+    commitment: Commitment,
+    createdDate: string
+  ): ForgeProgressHistoryRecord | undefined {
+    if (!isCommitmentComplete(commitment)) {
+      return undefined;
+    }
+
+    const periodKey = commitment.currentPeriodKey || getPeriodKey(commitment.timeline);
+    const amountCompleted =
+      commitment.progressMode === 'check' && commitment.isCompleted
+        ? commitment.target
+        : getCommitmentProgress(commitment);
+
+    return {
+      id: `${commitment.id}-${periodKey}`,
+      periodKey,
+      date: commitment.completedAt ? getLocalDateKey(new Date(commitment.completedAt)) : getLocalDateKey(),
+      commitmentId: commitment.id,
+      timeline: commitment.timeline,
+      target: commitment.target,
+      amountCompleted,
+      completionPercentage: getCommitmentCompletionPercentage(commitment),
+      fullyCompleted: true,
+      excludedByForgePause: false,
+      createdDate,
+    };
+  }
+
+  function deleteEditingCommitment() {
+    if (!editingCommitmentId) {
+      return;
+    }
+
+    const commitmentIdToDelete = editingCommitmentId;
+
+    Alert.alert(
+      'Delete this commitment?',
+      'This removes it from your active commitments and future schedule. Your previous progress history will remain.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            const now = new Date().toISOString();
+
+            setForgeData((currentData) => {
+              const commitmentToDelete = currentData.commitments.find(
+                ({ id }) => id === commitmentIdToDelete
+              );
+
+              if (!commitmentToDelete) {
+                return currentData;
+              }
+
+              const deletedHistoryRecord = buildDeletedCommitmentHistoryRecord(
+                commitmentToDelete,
+                now
+              );
+              const nextProgressHistory =
+                deletedHistoryRecord &&
+                !currentData.progressHistory.some(({ id }) => id === deletedHistoryRecord.id)
+                  ? [...currentData.progressHistory, deletedHistoryRecord]
+                  : currentData.progressHistory;
+
+              return {
+                ...currentData,
+                commitments: currentData.commitments.filter(
+                  ({ id }) => id !== commitmentIdToDelete
+                ),
+                manualPriorityOrder: currentData.manualPriorityOrder.filter(
+                  (id) => id !== commitmentIdToDelete
+                ),
+                progressHistory: nextProgressHistory,
+              };
+            });
+
+            setExpandedCommitmentIds((currentIds) =>
+              currentIds.filter((id) => id !== commitmentIdToDelete)
+            );
+            if (progressModalCommitmentId === commitmentIdToDelete) {
+              closeProgressModal();
+            }
+            closeCreateModal();
+          },
+        },
+      ]
+    );
   }
 
   function getProgressInputUnit(commitment: Commitment) {
@@ -724,9 +811,14 @@ export default function HomeScreen() {
     )}`;
   }
 
-  function renderCommitmentCard(commitment: Commitment, section: HomeSection, index = 0) {
+  function renderCommitmentCard(
+    commitment: Commitment,
+    section: SmartHomeSection,
+    index = 0
+  ) {
     const currentProgress = getCommitmentProgress(commitment);
     const isComplete = isCommitmentComplete(commitment);
+    const sectionCommitments = section.commitments.map(({ commitment: sectionCommitment }) => sectionCommitment);
     const supportingProgress =
       commitment.supportProgressCurrent !== undefined
         ? commitment.supportProgressCurrent
@@ -734,10 +826,10 @@ export default function HomeScreen() {
 
     return (
       <CommitmentCard
-        key={`${section}-${commitment.id}`}
+        key={`${section.id}-${commitment.id}`}
         commitment={commitment}
         currentProgress={currentProgress}
-        homeSection={section}
+        homeSection={section.id}
         isComplete={isComplete}
         isExpanded={expandedCommitmentIds.includes(commitment.id)}
         progressPercent={getCommitmentPercent(commitment)}
@@ -746,16 +838,94 @@ export default function HomeScreen() {
         supportingProgressDisplay={getSupportingProgressDisplay(commitment, supportingProgress)}
         cardColor={cardColor}
         borderColor={borderColor}
-        canMoveDown={section === 'focus' && index < focusCommitments.length - 1}
-        canMoveUp={section === 'focus' && index > 0}
+        canMoveDown={index < sectionCommitments.length - 1}
+        canMoveUp={index > 0}
         trackColor={quietTrackColor}
         onAddProgress={() => openProgressModal(commitment.id)}
         onEdit={() => openEditModal(commitment)}
-        onMoveDown={() => moveFocusCommitment(commitment.id, 'down')}
-        onMoveUp={() => moveFocusCommitment(commitment.id, 'up')}
+        onMoveDown={() => moveSectionCommitment(sectionCommitments, commitment.id, 'down')}
+        onMovePreferredTime={(preferredTime) =>
+          moveCommitmentToPreferredTime(commitment.id, preferredTime)
+        }
+        onMoveUp={() => moveSectionCommitment(sectionCommitments, commitment.id, 'up')}
         onToggleDaily={() => toggleDailyCommitment(commitment.id)}
         onToggleExpanded={() => toggleCommitmentExpanded(commitment.id)}
       />
+    );
+  }
+
+  function renderSmartHomeSection(section: SmartHomeSection) {
+    const isCollapsible = true;
+    const isExpanded = isSectionExpanded(section);
+    const countLabel = `${section.completedCount} of ${section.totalCount} complete`;
+    const headerContent = (
+      <>
+        <View>
+          <ThemedText
+            style={[
+              styles.sectionTitle,
+              section.isCurrentTimeBlock && styles.currentSectionTitle,
+            ]}>
+            {section.title}
+          </ThemedText>
+        </View>
+        <View style={styles.sectionProgressCluster}>
+          <ThemedText style={styles.sectionCount}>
+            {countLabel}
+          </ThemedText>
+          <View style={styles.sectionMiniTrack}>
+            <View
+              style={[
+                styles.sectionMiniFill,
+                { width: `${section.completionPercentage}%` },
+              ]}
+            />
+          </View>
+          <ThemedText style={styles.sectionChevron}>
+            {isExpanded ? '⌃' : '⌄'}
+          </ThemedText>
+        </View>
+      </>
+    );
+
+    return (
+      <View key={section.id} style={styles.section}>
+        {isCollapsible ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: isExpanded }}
+            onPress={() => toggleSection(section.id)}
+            style={({ pressed }) => [styles.sectionHeader, pressed && styles.pressed]}>
+            {headerContent}
+          </Pressable>
+        ) : (
+          <View style={styles.sectionHeader}>{headerContent}</View>
+        )}
+        {isExpanded && (
+          <View style={styles.commitmentList}>
+            {section.commitments.length > 0 ? (
+              section.commitments.map(({ commitment }, index) =>
+                renderCommitmentCard(commitment, section, index)
+              )
+            ) : (
+              <View style={[styles.emptySectionCard, { borderColor }]}>
+                <ThemedText style={styles.emptySectionText}>
+                  No commitments assigned here.
+                </ThemedText>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={openCreateModal}
+                  style={({ pressed }) => [
+                    styles.emptySectionAction,
+                    pressed && styles.pressed,
+                  ]}>
+                  <ThemedText style={styles.emptySectionActionText}>Add Commitment</ThemedText>
+                </Pressable>
+              </View>
+            )}
+          </View>
+        )}
+      </View>
     );
   }
 
@@ -811,53 +981,7 @@ export default function HomeScreen() {
           </View>
         )}
 
-        {focusCommitments.length > 0 && (
-          <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <ThemedText style={styles.sectionTitle}>Today&apos;s Focus</ThemedText>
-              <ThemedText style={styles.sectionCount}>{focusCommitments.length} active</ThemedText>
-            </View>
-            <View style={styles.commitmentList}>
-              {focusCommitments.map((commitment, index) =>
-                renderCommitmentCard(commitment, 'focus', index)
-              )}
-            </View>
-          </View>
-        )}
-
-        {needsAttentionCommitments.length > 0 && (
-          <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <ThemedText style={styles.sectionTitle}>Needs Attention</ThemedText>
-              <ThemedText style={[styles.sectionCount, styles.attentionText]}>
-                Gentle nudge
-              </ThemedText>
-            </View>
-            <View style={styles.commitmentList}>
-              {needsAttentionCommitments.map((commitment) =>
-                renderCommitmentCard(commitment, 'needsAttention')
-              )}
-            </View>
-          </View>
-        )}
-
-        {onTrackCommitments.length > 0 && (
-          <View style={styles.section}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded: isOnTrackOpen }}
-              onPress={() => setIsOnTrackOpen((isOpen) => !isOpen)}
-              style={({ pressed }) => [styles.sectionHeader, pressed && styles.pressed]}>
-              <ThemedText style={styles.sectionTitle}>On Track</ThemedText>
-              <ThemedText style={styles.chevron}>{isOnTrackOpen ? '⌃' : '⌄'}</ThemedText>
-            </Pressable>
-            {isOnTrackOpen && (
-              <View style={styles.commitmentList}>
-                {onTrackCommitments.map((commitment) => renderCommitmentCard(commitment, 'onTrack'))}
-              </View>
-            )}
-          </View>
-        )}
+        {smartHomeSections.map(renderSmartHomeSection)}
 
         <Pressable
           accessibilityRole="button"
@@ -866,29 +990,6 @@ export default function HomeScreen() {
           style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}>
           <ThemedText style={styles.addButtonText}>+ Add Commitment</ThemedText>
         </Pressable>
-
-        {completedTodayCommitments.length > 0 && (
-          <View style={styles.section}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded: isCompletedOpen }}
-              onPress={() => setIsCompletedOpen((isOpen) => !isOpen)}
-              style={({ pressed }) => [styles.completedHeader, pressed && styles.pressed]}>
-              <ThemedText style={styles.completedTitle}>
-                Completed Today ({completedTodayCommitments.length})
-              </ThemedText>
-              <ThemedText style={styles.chevron}>{isCompletedOpen ? '⌃' : '⌄'}</ThemedText>
-            </Pressable>
-
-            {isCompletedOpen && (
-              <View style={styles.commitmentList}>
-                {completedTodayCommitments.map((commitment) =>
-                  renderCommitmentCard(commitment, 'completedToday')
-                )}
-              </View>
-            )}
-          </View>
-        )}
 
         {hasPartner && (
           <View style={[styles.partnerCard, { backgroundColor: cardColor, borderColor }]}>
@@ -1108,6 +1209,29 @@ export default function HomeScreen() {
                   ))}
                 </View>
 
+                <ThemedText style={styles.createQuestion}>Preferred time of day</ThemedText>
+                <View style={styles.segmentRow}>
+                  {preferredTimes.map((preferredTime) => (
+                    <Pressable
+                      accessibilityRole="button"
+                      key={preferredTime}
+                      onPress={() => setDraftPreferredTime(preferredTime)}
+                      style={({ pressed }) => [
+                        styles.segmentButton,
+                        draftPreferredTime === preferredTime && styles.segmentButtonSelected,
+                        pressed && styles.pressed,
+                      ]}>
+                      <ThemedText
+                        style={[
+                          styles.segmentText,
+                          draftPreferredTime === preferredTime && styles.segmentTextSelected,
+                        ]}>
+                        {formatPreferredTime(preferredTime)}
+                      </ThemedText>
+                    </Pressable>
+                  ))}
+                </View>
+
                 {draftTrackingMethod !== 'Complete' && (
                   <>
                     <View style={styles.inputRow}>
@@ -1174,6 +1298,33 @@ export default function HomeScreen() {
                   </>
                 )}
 
+                {isEditingCommitment && (
+                  <View style={[styles.deleteSection, { borderTopColor: borderColor }]}>
+                    <ThemedText style={[styles.deleteHelpText, { color: destructiveColor }]}>
+                      Remove this commitment from your active schedule while keeping existing
+                      history.
+                    </ThemedText>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={deleteEditingCommitment}
+                      style={({ pressed }) => [
+                        styles.deleteCommitmentButton,
+                        {
+                          backgroundColor: destructiveSurface,
+                          borderColor: destructiveBorderColor,
+                        },
+                        pressed && styles.pressed,
+                      ]}>
+                      <ThemedText style={[styles.deleteCommitmentText, { color: destructiveColor }]}>
+                        Delete Commitment
+                      </ThemedText>
+                    </Pressable>
+                  </View>
+                )}
+
+                {/* Future integrations: widget-entered progress may complete targets automatically;
+                    approved steps/sleep health data may complete enabled commitments; detected
+                    workouts and other activities should ask for confirmation first. */}
                 <Pressable
                   accessibilityRole="button"
                   onPress={saveCommitment}
@@ -1194,7 +1345,7 @@ export default function HomeScreen() {
 type CommitmentCardProps = {
   commitment: Commitment;
   currentProgress: number;
-  homeSection: HomeSection;
+  homeSection: SmartHomeSectionId;
   isComplete: boolean;
   isExpanded: boolean;
   progressPercent: number;
@@ -1208,6 +1359,7 @@ type CommitmentCardProps = {
   trackColor: string;
   onEdit: () => void;
   onMoveDown: () => void;
+  onMovePreferredTime: (preferredTime: CommitmentPreferredTime) => void;
   onMoveUp: () => void;
   onToggleDaily: () => void;
   onAddProgress: () => void;
@@ -1231,6 +1383,7 @@ function CommitmentCard({
   trackColor,
   onEdit,
   onMoveDown,
+  onMovePreferredTime,
   onMoveUp,
   onToggleDaily,
   onAddProgress,
@@ -1246,12 +1399,7 @@ function CommitmentCard({
     supportProgressUnit !== undefined &&
     supportingProgress !== undefined;
   const usesQuantityProgress = commitment.progressMode === 'quantity';
-  const sectionAccent =
-    homeSection === 'needsAttention'
-      ? HIGHLIGHT_ORANGE
-      : homeSection === 'onTrack'
-        ? '#6E8F5C'
-        : undefined;
+  const preferredTime = commitment.preferredTime ?? 'anytime';
 
   return (
     <Pressable
@@ -1261,7 +1409,6 @@ function CommitmentCard({
       style={[
         styles.commitmentCard,
         { backgroundColor: cardColor, borderColor },
-        sectionAccent && { borderLeftColor: sectionAccent, borderLeftWidth: 3 },
         isComplete && styles.commitmentCardComplete,
       ]}>
       <View style={styles.commitmentTopRow}>
@@ -1316,6 +1463,9 @@ function CommitmentCard({
           <ThemedText style={styles.expandedText}>
             Timeline: {commitment.timeline} • {commitment.remainingTime}
           </ThemedText>
+          <ThemedText style={styles.expandedText}>
+            Preferred time: {formatPreferredTime(preferredTime)}
+          </ThemedText>
           {usesQuantityProgress && (
             <ThemedText style={styles.expandedText}>
               Full progress: {commitment.progressLabel} • {progressDisplay}
@@ -1333,7 +1483,25 @@ function CommitmentCard({
             style={({ pressed }) => [styles.editButton, pressed && styles.pressed]}>
             <ThemedText style={styles.editButtonText}>Edit</ThemedText>
           </Pressable>
-          {homeSection === 'focus' && (
+          <View style={styles.reorderRow}>
+            {preferredTimes.map((time) => (
+              <Pressable
+                accessibilityRole="button"
+                disabled={preferredTime === time}
+                key={time}
+                onPress={() => onMovePreferredTime(time)}
+                style={({ pressed }) => [
+                  styles.reorderButton,
+                  preferredTime === time && styles.reorderButtonDisabled,
+                  pressed && preferredTime !== time && styles.pressed,
+                ]}>
+                <ThemedText style={styles.reorderButtonText}>
+                  Move to {formatPreferredTime(time)}
+                </ThemedText>
+              </Pressable>
+            ))}
+          </View>
+          {homeSection !== 'completedToday' && (
             <View style={styles.reorderRow}>
               <Pressable
                 accessibilityRole="button"
@@ -1415,9 +1583,61 @@ const styles = StyleSheet.create({
   },
   section: { marginTop: 10 },
   sectionTitle: { fontSize: 18, fontWeight: '700' },
+  currentSectionTitle: { color: PRIMARY_ORANGE },
   sectionCount: { fontSize: 13, opacity: 0.55 },
-  attentionText: { color: HIGHLIGHT_ORANGE, opacity: 1 },
+  sectionProgressCluster: {
+    minWidth: 70,
+    alignItems: 'flex-end',
+    gap: 3,
+  },
+  sectionMiniTrack: {
+    width: 58,
+    height: 4,
+    overflow: 'hidden',
+    borderRadius: 999,
+    backgroundColor: '#F1EAE5',
+  },
+  sectionMiniFill: {
+    height: '100%',
+    borderRadius: 999,
+    backgroundColor: HIGHLIGHT_ORANGE,
+  },
+  sectionChevron: {
+    color: PRIMARY_ORANGE,
+    fontSize: 13,
+    fontWeight: '900',
+    lineHeight: 14,
+  },
   commitmentList: { gap: 4 },
+  emptySectionCard: {
+    minHeight: 52,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexDirection: 'row',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  emptySectionText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    opacity: 0.58,
+  },
+  emptySectionAction: {
+    minHeight: 30,
+    justifyContent: 'center',
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    backgroundColor: '#FFF1E8',
+  },
+  emptySectionActionText: {
+    color: PRIMARY_ORANGE,
+    fontSize: 11,
+    fontWeight: '900',
+  },
   commitmentCard: {
     borderWidth: 1,
     borderRadius: 12,
@@ -1649,6 +1869,28 @@ const styles = StyleSheet.create({
     backgroundColor: PRIMARY_ORANGE,
   },
   modalSaveText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  deleteSection: {
+    borderTopWidth: 1,
+    gap: 10,
+    marginTop: 18,
+    paddingTop: 16,
+  },
+  deleteHelpText: {
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 17,
+  },
+  deleteCommitmentButton: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  deleteCommitmentText: {
+    fontSize: 15,
+    fontWeight: '900',
+  },
   createPanel: {
     maxHeight: '88%',
     borderWidth: 1,

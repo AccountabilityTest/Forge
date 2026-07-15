@@ -4,8 +4,11 @@ export type Timeline = 'Once' | 'Daily' | 'Weekly' | 'Monthly' | 'Yearly';
 export type Status = 'Completed' | 'On Track' | 'Building' | 'Upcoming';
 export type ProgressMode = 'check' | 'quantity';
 export type TrackingMethod = 'Complete' | 'Quantity' | 'Time' | 'Nutrition';
+export type CommitmentPreferredTime = 'anytime' | 'morning' | 'afternoon' | 'evening';
 export type ForgeJourneyStatus = 'Active' | 'Paused' | 'Inactive';
 export type ForgeScoreHistoryKind = 'daily' | 'inactivity-decay';
+export type VisualProgressPhotoAngle = 'front' | 'side' | 'back' | 'custom';
+export type VisualProgressPhotoSource = 'camera' | 'photoLibrary';
 
 export type ForgeUser = {
   id: string;
@@ -36,6 +39,7 @@ export type ForgeCommitment = {
   supportProgressCurrent?: number;
   supportProgressTarget?: number;
   supportProgressUnit?: string;
+  preferredTime?: CommitmentPreferredTime;
 };
 
 export type ForgeProgressHistoryRecord = {
@@ -114,6 +118,26 @@ export type ForgeScoreIncreaseSignal = {
   createdDate: string;
 };
 
+export type VisualProgressPhoto = {
+  id: string;
+  localFileUri: string;
+  capturedAt: string;
+  angle: VisualProgressPhotoAngle;
+  customAngleLabel?: string;
+  note?: string;
+  forgeScoreAtCapture: number;
+  projectedForgeScoreAtCapture?: number;
+  averageCompletionAtCapture: number;
+  milestoneAtCapture: string;
+  currentStreakAtCapture: number;
+  promisesKeptAtCapture: number;
+  source: VisualProgressPhotoSource;
+  schemaVersion: number;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string;
+};
+
 export type ForgeSettings = {
   lastOpenedDate: string;
   lastWelcomeDate?: string;
@@ -137,6 +161,7 @@ export type ForgeLocalData = {
   settings: ForgeSettings;
   forgePauseRecords: ForgePauseRecord[];
   manualPriorityOrder: string[];
+  visualProgressPhotos: VisualProgressPhoto[];
   lastSyncedAt?: string;
 };
 

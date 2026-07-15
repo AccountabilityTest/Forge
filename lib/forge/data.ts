@@ -8,6 +8,10 @@ import {
   type ForgeScoreHistoryRecord,
   type ForgeScoreIncreaseSignal,
   type ForgeStreakHistoryRecord,
+  type CommitmentPreferredTime,
+  type VisualProgressPhoto,
+  type VisualProgressPhotoAngle,
+  type VisualProgressPhotoSource,
   type ProgressMode,
   type Status,
   type Timeline,
@@ -18,6 +22,9 @@ const timelines: Timeline[] = ['Once', 'Daily', 'Weekly', 'Monthly', 'Yearly'];
 const statuses: Status[] = ['Completed', 'On Track', 'Building', 'Upcoming'];
 const progressModes: ProgressMode[] = ['check', 'quantity'];
 const trackingMethods: TrackingMethod[] = ['Complete', 'Quantity', 'Time', 'Nutrition'];
+const preferredTimes: CommitmentPreferredTime[] = ['anytime', 'morning', 'afternoon', 'evening'];
+const visualProgressPhotoAngles: VisualProgressPhotoAngle[] = ['front', 'side', 'back', 'custom'];
+const visualProgressPhotoSources: VisualProgressPhotoSource[] = ['camera', 'photoLibrary'];
 
 export function createEmptyForgeData(date = new Date()): ForgeLocalData {
   const today = getLocalDateKey(date);
@@ -36,6 +43,7 @@ export function createEmptyForgeData(date = new Date()): ForgeLocalData {
     },
     forgePauseRecords: [],
     manualPriorityOrder: [],
+    visualProgressPhotos: [],
   };
 }
 
@@ -110,6 +118,7 @@ function normalizeCommitment(value: unknown, date: Date): ForgeCommitment | unde
         ? undefined
         : Math.max(getNumber(value.supportProgressTarget, 0), 0),
     supportProgressUnit: getOptionalString(value.supportProgressUnit),
+    preferredTime: getEnumValue(value.preferredTime, preferredTimes, 'anytime'),
   };
 }
 
@@ -198,6 +207,50 @@ function normalizeScoreIncreaseSignal(value: unknown): ForgeScoreIncreaseSignal 
   };
 }
 
+function normalizeVisualProgressPhoto(value: unknown): VisualProgressPhoto | undefined {
+  if (!isRecord(value) || typeof value.id !== 'string' || typeof value.localFileUri !== 'string') {
+    return undefined;
+  }
+
+  return {
+    id: value.id,
+    localFileUri: value.localFileUri,
+    capturedAt: getString(value.capturedAt, new Date().toISOString()),
+    angle: getEnumValue(value.angle, visualProgressPhotoAngles, 'custom'),
+    customAngleLabel: getOptionalString(value.customAngleLabel),
+    note: getOptionalString(value.note),
+    forgeScoreAtCapture: Math.min(
+      Math.max(getNumber(value.forgeScoreAtCapture, getNumber(value.linkedForgeScore, 0)), 0),
+      100
+    ),
+    projectedForgeScoreAtCapture:
+      value.projectedForgeScoreAtCapture === undefined
+        ? undefined
+        : Math.min(Math.max(getNumber(value.projectedForgeScoreAtCapture, 0), 0), 100),
+    averageCompletionAtCapture: Math.min(
+      Math.max(
+        getNumber(value.averageCompletionAtCapture, getNumber(value.linkedCompletionAverage, 0)),
+        0
+      ),
+      100
+    ),
+    milestoneAtCapture: getString(
+      value.milestoneAtCapture,
+      getString(value.linkedMilestone, 'Building Your Forge')
+    ),
+    currentStreakAtCapture: Math.max(getNumber(value.currentStreakAtCapture, 0), 0),
+    promisesKeptAtCapture: Math.max(getNumber(value.promisesKeptAtCapture, 0), 0),
+    source:
+      value.source === 'photo-library'
+        ? 'photoLibrary'
+        : getEnumValue(value.source, visualProgressPhotoSources, 'camera'),
+    schemaVersion: Math.max(getNumber(value.schemaVersion, FORGE_SCHEMA_VERSION), 1),
+    createdAt: getString(value.createdAt, getString(value.createdDate, new Date().toISOString())),
+    updatedAt: getString(value.updatedAt, getString(value.updatedDate, new Date().toISOString())),
+    deletedAt: getOptionalString(value.deletedAt),
+  };
+}
+
 export function normalizeForgeData(value: unknown, date = new Date()): ForgeLocalData {
   const fallback = createEmptyForgeData(date);
 
@@ -268,6 +321,29 @@ export function normalizeForgeData(value: unknown, date = new Date()): ForgeLoca
           typeof id === 'string' && uniqueCommitments.some((commitment) => commitment.id === id)
       )
     : [];
+  const seenVisualPhotoIds = new Set<string>();
+  const visualProgressPhotos = (
+    Array.isArray(saved.visualProgressPhotos) ? saved.visualProgressPhotos : []
+  ).flatMap((photo, index) => {
+    const normalizedPhoto = normalizeVisualProgressPhoto(photo);
+
+    if (!normalizedPhoto) {
+      return [];
+    }
+
+    const uniquePhoto =
+      seenVisualPhotoIds.has(normalizedPhoto.id)
+        ? {
+            ...normalizedPhoto,
+            id: `${normalizedPhoto.id}-repaired-${index}`,
+            updatedAt: new Date().toISOString(),
+          }
+        : normalizedPhoto;
+
+    seenVisualPhotoIds.add(uniquePhoto.id);
+
+    return [uniquePhoto];
+  });
 
   return {
     ...fallback,
@@ -292,5 +368,6 @@ export function normalizeForgeData(value: unknown, date = new Date()): ForgeLoca
       ? saved.forgePauseRecords
       : fallback.forgePauseRecords,
     manualPriorityOrder,
+    visualProgressPhotos,
   };
 }

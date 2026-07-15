@@ -20,14 +20,21 @@ export default function TabLayout() {
         name="index"
         options={{
           title: 'Home',
-          tabBarIcon: ({ color }) => <IconSymbol size={28} name="house.fill" color={color} />,
+          tabBarIcon: ({ color }) => <IconSymbol size={24} name="house.fill" color={color} />,
         }}
       />
       <Tabs.Screen
         name="progress"
         options={{
           title: 'Progress',
-          tabBarIcon: ({ color }) => <IconSymbol size={25} name="chart.bar.fill" color={color} />,
+          tabBarIcon: ({ color }) => <IconSymbol size={23} name="chart.bar.fill" color={color} />,
+        }}
+      />
+      <Tabs.Screen
+        name="journey"
+        options={{
+          title: 'Journey',
+          tabBarIcon: ({ color }) => <IconSymbol size={23} name="map.fill" color={color} />,
         }}
       />
       <Tabs.Screen
@@ -35,7 +42,7 @@ export default function TabLayout() {
         options={{
           title: 'Coaching',
           tabBarIcon: ({ color }) => (
-            <IconSymbol size={25} name="bubble.left.and.bubble.right.fill" color={color} />
+            <IconSymbol size={23} name="bubble.left.and.bubble.right.fill" color={color} />
           ),
         }}
       />
@@ -43,7 +50,7 @@ export default function TabLayout() {
         name="profile"
         options={{
           title: 'Profile',
-          tabBarIcon: ({ color }) => <IconSymbol size={25} name="person.fill" color={color} />,
+          tabBarIcon: ({ color }) => <IconSymbol size={23} name="person.fill" color={color} />,
         }}
       />
     </Tabs>
